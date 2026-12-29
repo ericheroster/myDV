@@ -23,19 +23,32 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # 带完整符号，便于 logcat 定位问题；体积大但不用装 R8
       - name: Build debug APK
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Report artifact
-        run: |
-          ls -l app/build/outputs/apk/debug/
-          sha256sum app/build/outputs/apk/debug/*.apk
-          aapt dump badging app/build/outputs/apk/debug/*.apk | head -5 || true
+      # 与官方发布流程一致：R8 + 资源裁剪，体量约 4 MB
+      # 没有 release keystore，所以显式允许用 debug key 签名（作者警告：不要公开分发这种包）
+      - name: Build release APK (shrunk, debug-signed)
+        run: ./gradlew :app:assembleRelease -Pmydv.allowDebugSignedRelease=true --no-daemon --stacktrace
 
-      - uses: actions/upload-artifact@v4
+      - name: Report artifacts
+        run: |
+          ls -l app/build/outputs/apk/debug/ app/build/outputs/apk/release/ || true
+          sha256sum app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk || true
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
         with:
           name: mydv-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: mydv-release-apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
