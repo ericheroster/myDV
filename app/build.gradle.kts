@@ -192,7 +192,7 @@ android {
 
     defaultConfig {
         applicationId = appIdProvider.get()
-        minSdk = 23
+        minSdk = 21
         targetSdk = 35
         versionCode = appVersionCodeProvider.get()
         versionName = appVersionNameProvider.get()

@@ -2,8 +2,10 @@ package com.github.mytv.dv.auth
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import androidx.annotation.RequiresApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -15,7 +17,12 @@ import javax.crypto.spec.GCMParameterSpec
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
-/** AES-GCM ciphertext in private preferences; the key never leaves Android Keystore. */
+/**
+ * AES-GCM ciphertext in private preferences; the key never leaves Android Keystore.
+ *
+ * API 23+ keeps the AES key inside the keystore itself. API 21/22 has no `KeyGenParameterSpec`, so
+ * [LegacyRsaWrappedAesEngine] wraps a random AES key with a keystore-resident RSA key instead.
+ */
 @SuppressLint("UseKtx")
 class EncryptedSessionStore internal constructor(
     private val storage: RawCookieStorage,
@@ -24,7 +31,11 @@ class EncryptedSessionStore internal constructor(
 
     constructor(context: Context) : this(
         storage = SharedPreferencesCookieStorage(context.applicationContext),
-        crypto = AndroidKeystoreCryptoEngine(),
+        crypto = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            AndroidKeystoreCryptoEngine()
+        } else {
+            LegacyRsaWrappedAesEngine(context.applicationContext)
+        },
     )
 
     override suspend fun readCookie(): SessionCookie? = withContext(Dispatchers.IO) {
@@ -32,7 +43,7 @@ class EncryptedSessionStore internal constructor(
             storage.read()
         } catch (exception: CancellationException) {
             throw exception
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             // A transient preference read failure says nothing about the ciphertext or key.
             throw SessionStorageException()
         } ?: return@withContext null
@@ -50,7 +61,7 @@ class EncryptedSessionStore internal constructor(
             }
         } catch (exception: CancellationException) {
             throw exception
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             runCatching { storage.remove() }
             runCatching { crypto.deleteKey() }
             throw SessionStorageException()
@@ -64,7 +75,7 @@ class EncryptedSessionStore internal constructor(
                 crypto.encrypt(plaintext)
             } catch (exception: CancellationException) {
                 throw exception
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 crypto.deleteKey()
                 crypto.encrypt(plaintext)
             }
@@ -74,7 +85,7 @@ class EncryptedSessionStore internal constructor(
             throw exception
         } catch (exception: SessionStorageException) {
             throw exception
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             throw SessionStorageException()
         } finally {
             plaintext.fill(0)
@@ -88,7 +99,7 @@ class EncryptedSessionStore internal constructor(
             throw exception
         } catch (exception: SessionStorageException) {
             throw exception
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             throw SessionStorageException()
         }
     }
@@ -122,6 +133,7 @@ class EncryptedSessionStore internal constructor(
             preferences.edit().remove(COOKIE_KEY).commit()
     }
 
+    @RequiresApi(Build.VERSION_CODES.M)
     private class AndroidKeystoreCryptoEngine : SessionCryptoEngine {
         override fun encrypt(plaintext: ByteArray): EncryptedPayload {
             val cipher = Cipher.getInstance(TRANSFORMATION)
